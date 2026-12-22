@@ -29,7 +29,7 @@ public class GameArenaMod implements ClientModInitializer {
     public void onInitializeClient() {
         try { server = Files.readString(CONFIG).trim(); } catch (Exception ignored) {}
         KeyMapping key = KeyMappingHelper.registerKeyMapping(
-            new KeyMapping("key.gamearena.open", InputConstants.J, KeyMapping.Category.MISC));
+            new KeyMapping("key.gamearena.open", InputConstants.KEY_J, KeyMapping.Category.MISC));
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             while (key.consumeClick()) mc.gui.setScreen(new ArenaScreen());
         });
