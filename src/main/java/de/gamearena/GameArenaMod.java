@@ -103,16 +103,75 @@ public class GameArenaMod implements ClientModInitializer {
         void redraw() { rebuildWidgets(); }
         @Override public boolean isPauseScreen() { return false; }
 
+        record Tile(Button b, int v, boolean hint, boolean marked, boolean last, boolean dark) {}
+        final java.util.List<Tile> tiles = new java.util.ArrayList<>();
+        final java.util.List<Button> skins = new java.util.ArrayList<>();
+        long changed = System.currentTimeMillis();
+
         @Override public void extractRenderState(GuiGraphicsExtractor g) {
-            int x = width / 2 - 166;
-            g.fill(x - 2, 2, x + 334, height - 2, 0xFFFF4FA3);
-            g.fill(x, 4, x + 332, height - 4, 0xF0171233);
-            g.fill(x, 4, x + 332, 20, 0xFF3A2A78);
+            g.fillGradient(0, 0, width, height, 0xFF1B1040, 0xFF6B2D7A);
+            for (int i = 0; i < 40; i++) {
+                int sx = i * 97 % Math.max(1, width), sy = (int) ((i * 53 + System.currentTimeMillis() / (30 + i % 5 * 12)) % Math.max(1, height));
+                g.fill(sx, sy, sx + 2, sy + 2, 0x66FFFFFF);
+            }
+            g.fill(0, 0, width, 21, 0xAA000000);
+            g.fill(0, 21, width, 23, 0xFFFF4FA3);
             super.extractRenderState(g);
+            for (Button b : skins) skin(g, font, b);
+            float pop = Math.min(1f, (System.currentTimeMillis() - changed) / 250f);
+            for (Tile t : tiles) {
+                int x = t.b.getX(), y = t.b.getY(), n = t.b.getWidth();
+                g.fill(x, y, x + n, y + n, t.marked ? 0xFFFFD23F : t.b.isHovered() ? 0xFF7E6BD0 : t.dark ? 0xFF33276B : 0xFF45368A);
+                int cx = x + n / 2, cy = y + n / 2, r = (int) (n * 0.38f * (t.last ? 0.4f + 0.6f * pop : 1));
+                if (t.v == 0) { if (t.hint) disc(g, cx, cy, Math.max(2, n / 8), 0xFF7CFFB2); continue; }
+                if (t.v == 5) g.fill(x + n / 3, y + 2, x + n * 2 / 3, y + n - 2, 0xFFD9A066);
+                else {
+                    int c = t.v == 6 ? 0xFFFF3B30 : t.v == 1 || t.v == 3 ? 0xFFFF4FA3 : 0xFF35E0FF;
+                    disc(g, cx + 1, cy + 2, r, 0x66000000);
+                    disc(g, cx, cy, r, c);
+                    disc(g, cx - r / 3, cy - r / 3, r / 4, 0x88FFFFFF);
+                    if (t.v == 3 || t.v == 4) disc(g, cx, cy, r / 2, 0xFFFFD23F);
+                }
+            }
+        }
+
+        static void round(GuiGraphicsExtractor g, int x, int y, int w, int h, int c) {
+            g.fill(x + 3, y, x + w - 3, y + h, c);
+            g.fill(x + 1, y + 1, x + 3, y + h - 1, c);
+            g.fill(x + w - 3, y + 1, x + w - 1, y + h - 1, c);
+            g.fill(x, y + 3, x + 1, y + h - 3, c);
+            g.fill(x + w - 1, y + 3, x + w, y + h - 3, c);
+        }
+
+        static void skin(GuiGraphicsExtractor g, net.minecraft.client.gui.Font font, Button b) {
+            int x = b.getX(), y = b.getY(), w = b.getWidth(), h = b.getHeight();
+            int[] colors = {0xFFE83E8C, 0xFF1C9FD6, 0xFF7B4DFF, 0xFF18A66A, 0xFFE8712D, 0xFFC0399F};
+            int c = colors[Math.floorMod(b.getMessage().getString().hashCode(), colors.length)];
+            boolean hover = b.isHovered() || b.isFocused();
+            g.fill(x, y, x + w, y + h, 0xFF241450);
+            round(g, x + 1, y + 3, w - 1, h - 3, 0x88000000);
+            if (hover) { y -= 2; round(g, x - 1, y - 1, w + 2, h + 1, 0xFFFFFFFF); }
+            round(g, x, y, w, h - 1, c);
+            g.fill(x + 3, y + 1, x + w - 3, y + h / 2 - 1, hover ? 0x55FFFFFF : 0x30FFFFFF);
+            boolean card = h >= 30;
+            if (card) {
+                disc(g, x + 14, y + h / 2, 9, 0x55000000);
+                disc(g, x + 14, y + h / 2 - 1, 5, 0xFFFFD23F);
+            }
+            g.centeredText(font, b.getMessage(), x + w / 2 + (card && w > 130 ? 8 : card ? 11 : 0), y + (h - 9) / 2, 0xFFFFFFFF);
+        }
+
+        static void disc(GuiGraphicsExtractor g, int cx, int cy, int r, int color) {
+            for (int dy = -r; dy <= r; dy++) {
+                int w = (int) Math.sqrt(r * r - dy * dy);
+                g.fill(cx - w, cy + dy, cx + w + 1, cy + dy + 1, color);
+            }
         }
 
         Button button(Component text, int x, int y, int w, int h, Runnable action) {
-            return addRenderableWidget(Button.builder(text, b -> action.run()).bounds(x, y, w, h).build());
+            Button made = addRenderableWidget(Button.builder(text, b -> action.run()).bounds(x, y, w, h).build());
+            skins.add(made);
+            return made;
         }
         Component text(String s, ChatFormatting color) { return Component.literal(s).withStyle(color); }
         void label(String s, int y, ChatFormatting color) {
@@ -143,6 +202,8 @@ public class GameArenaMod implements ClientModInitializer {
         }
 
         @Override protected void init() {
+            tiles.clear();
+            skins.clear();
             label("★ GameArena ★", 8, ChatFormatting.GOLD);
             if (token != null && view != null) board();
             else if (token != null) {
@@ -155,10 +216,13 @@ public class GameArenaMod implements ClientModInitializer {
             int x = width / 2 - 160;
             button(text(bot ? "Gegen Bot" : "Mit Freund", ChatFormatting.AQUA), x, 24, 156, 20, () -> { bot = !bot; redraw(); });
             button(text("Bot: " + LEVELS[level], ChatFormatting.YELLOW), x + 164, 24, 156, 20, () -> { level = (level + 1) % 5; redraw(); });
-            int pages = games == null ? 1 : (games.size() + 11) / 12;
-            for (int i = 0; games != null && i < 12 && page * 12 + i < games.size(); i++) {
-                JsonObject game = games.get(page * 12 + i).getAsJsonObject();
-                button(Component.literal(game.get("name").getAsString()), x + i % 3 * 108, 48 + i / 3 * 21, 104, 20, () -> {
+            int across = Math.max(3, Math.min(5, (width - 20) / 144)), down = Math.max(2, (height - 172) / 36), per = across * down;
+            int pages = games == null ? 1 : Math.max(1, (games.size() + per - 1) / per);
+            page %= pages;
+            int left = width / 2 - across * 72;
+            for (int i = 0; games != null && i < per && page * per + i < games.size(); i++) {
+                JsonObject game = games.get(page * per + i).getAsJsonObject();
+                button(Component.literal(game.get("name").getAsString()), left + i % across * 144, 72 + i / across * 36, 138, 32, () -> {
                     JsonObject o = player();
                     o.add("game", game.get("id"));
                     if (bot) o.addProperty("bot", level);
@@ -166,17 +230,22 @@ public class GameArenaMod implements ClientModInitializer {
                     post("create", o, GameArenaMod::enter);
                 });
             }
-            button(Component.literal("<"), x, 134, 30, 20, () -> { page = (page + pages - 1) % pages; redraw(); });
-            button(Component.literal(games == null ? "Spiele laden" : "Seite " + (page + 1) + "/" + pages), x + 34, 134, 110, 20, this::load);
-            button(Component.literal(">"), x + 148, 134, 30, 20, () -> { page = (page + 1) % pages; redraw(); });
-            box(joinCode, x, 160, 100, v -> joinCode = v.trim());
-            button(text("Code beitreten", ChatFormatting.GREEN), x + 104, 159, 110, 20, () -> {
+            for (int i = 0; i < 4; i++) {
+                int id = i;
+                button(text(Arcade.NAMES[i], ChatFormatting.LIGHT_PURPLE), x + i * 81, 46, 78, 20, () -> minecraft.gui.setScreen(new Arcade(id, this)));
+            }
+            int low = height - 98;
+            button(Component.literal("<"), x, low, 30, 20, () -> { page = (page + pages - 1) % pages; redraw(); });
+            button(Component.literal(games == null ? "Spiele laden" : "Seite " + (page + 1) + "/" + pages), x + 34, low, 110, 20, this::load);
+            button(Component.literal(">"), x + 148, low, 30, 20, () -> { page = (page + 1) % pages; redraw(); });
+            box(joinCode, x, height - 72, 100, v -> joinCode = v.trim());
+            button(text("Code beitreten", ChatFormatting.GREEN), x + 104, height - 73, 110, 20, () -> {
                 JsonObject o = player();
                 o.addProperty("code", joinCode);
                 post("join", o, GameArenaMod::enter);
             });
-            box(server, x, 184, 320, v -> server = v.trim().replaceAll("/+$", ""));
-            label(message, 206, ChatFormatting.RED);
+            box(server, x, height - 48, 320, v -> server = v.trim().replaceAll("/+$", ""));
+            label(message, height - 22, ChatFormatting.RED);
             if (games == null && message.isEmpty()) load();
         }
 
@@ -191,7 +260,8 @@ public class GameArenaMod implements ClientModInitializer {
             else status += state.get("r").getAsInt() == 0 ? "Unentschieden!" : state.get("r").getAsInt() == seat ? "Du gewinnst!" : "Verloren!";
             label(message.isEmpty() ? status : message, 24, ChatFormatting.WHITE);
             int cols = view.get("w").getAsInt(), rows = view.get("h").getAsInt();
-            int size = Math.max(14, Math.min(24, (height - 66) / rows));
+            int size = Math.max(10, Math.min((height - 70) / rows, (width - 16) / cols));
+            changed = System.currentTimeMillis();
             for (int i = 0; i < cells.size(); i++) {
                 int v = cells.get(i).getAsInt(), index = i, direct = -1;
                 boolean hint = false;
@@ -200,12 +270,9 @@ public class GameArenaMod implements ClientModInitializer {
                     if (m < 1000 ? m == i : from == selected && m % 1000 == i) direct = m;
                     if (m >= 1000 && from == i) hint = true;
                 }
-                ChatFormatting color = v == 1 || v == 3 ? ChatFormatting.RED : v == 2 || v == 4 ? ChatFormatting.AQUA : v == 6 ? ChatFormatting.DARK_RED : ChatFormatting.GOLD;
-                Component t = v != 0 ? text(sym.get(v).getAsString(), color) : text(mine && direct >= 0 ? "·" : "", ChatFormatting.GREEN);
-                if (i == selected) t = text("[" + sym.get(v).getAsString() + "]", ChatFormatting.GREEN);
                 int move = direct;
                 boolean movable = hint;
-                button(t, width / 2 - cols * size / 2 + i % cols * size, 36 + i / cols * size, size, size, () -> {
+                Button cell = button(Component.empty(), width / 2 - cols * size / 2 + i % cols * size, 38 + i / cols * size, size, size, () -> {
                     if (!mine) return;
                     if (move >= 0) {
                         selected = -1;
@@ -214,6 +281,7 @@ public class GameArenaMod implements ClientModInitializer {
                         post("move", o, j -> {});
                     } else { selected = movable ? index : -1; redraw(); }
                 });
+                tiles.add(new Tile(cell, v, mine && direct >= 0 && v == 0, i == selected, i == state.get("last").getAsInt(), (i % cols + i / cols) % 2 == 1));
             }
             int y = height - 26, x = width / 2 - 155;
             if (names.size() < 2) button(Component.literal("Code in den Chat"), x, y, 150, 20, () -> {
