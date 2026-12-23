@@ -13,6 +13,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.*;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -92,112 +93,134 @@ public class GameArenaMod implements ClientModInitializer {
         return o;
     }
 
+    static JsonArray games;
+    static boolean bot = true;
+    static int level = 2, page, selected = -1;
+
     static class ArenaScreen extends Screen {
+        static final String[] LEVELS = {"Anfänger", "Leicht", "Mittel", "Schwer", "Experte"};
         ArenaScreen() { super(Component.literal("GameArena")); }
-
         void redraw() { rebuildWidgets(); }
+        @Override public boolean isPauseScreen() { return false; }
 
-        @Override
-        public boolean isPauseScreen() { return false; }
-
-        void button(Component text, int x, int y, int w, int h, Runnable action) {
-            addRenderableWidget(Button.builder(text, b -> action.run()).bounds(x, y, w, h).build());
+        @Override public void extractRenderState(GuiGraphicsExtractor g) {
+            int x = width / 2 - 166;
+            g.fill(x - 2, 2, x + 334, height - 2, 0xFFFF4FA3);
+            g.fill(x, 4, x + 332, height - 4, 0xF0171233);
+            g.fill(x, 4, x + 332, 20, 0xFF3A2A78);
+            super.extractRenderState(g);
         }
 
-        void label(String text, int y) {
-            addRenderableWidget(new StringWidget(width / 2 - 150, y, 300, 12, Component.literal(text), font));
+        Button button(Component text, int x, int y, int w, int h, Runnable action) {
+            return addRenderableWidget(Button.builder(text, b -> action.run()).bounds(x, y, w, h).build());
         }
-
-        EditBox box(String value, int y, java.util.function.Consumer<String> change) {
-            EditBox b = new EditBox(font, width / 2 - 100, y, 200, 18, Component.empty());
+        Component text(String s, ChatFormatting color) { return Component.literal(s).withStyle(color); }
+        void label(String s, int y, ChatFormatting color) {
+            int w = font.width(s);
+            addRenderableWidget(new StringWidget(width / 2 - w / 2, y, w, 10, text(s, color), font));
+        }
+        EditBox box(String value, int x, int y, int w, java.util.function.Consumer<String> change) {
+            EditBox b = new EditBox(font, x, y, w, 18, Component.empty());
             b.setMaxLength(100);
             b.setValue(value);
             b.setResponder(change);
             return addRenderableWidget(b);
         }
-
         JsonObject player() {
             JsonObject o = new JsonObject();
             o.addProperty("name", minecraft.getUser().getName());
             try { Files.writeString(CONFIG, server); } catch (Exception ignored) {}
             return o;
         }
+        void load() {
+            message = "Lade Spiele ...";
+            HTTP.sendAsync(HttpRequest.newBuilder(URI.create(server + "/api/games")).build(), HttpResponse.BodyHandlers.ofString())
+                .whenComplete((res, e) -> minecraft.execute(() -> {
+                    try { games = JsonParser.parseString(res.body()).getAsJsonArray(); message = ""; }
+                    catch (Exception x) { message = "Server nicht erreichbar."; }
+                    refresh();
+                }));
+        }
 
-        @Override
-        protected void init() {
-            label("GameArena", 6);
-            if (token == null) menu();
-            else if (view == null) {
-                label(message, 40);
+        @Override protected void init() {
+            label("★ GameArena ★", 8, ChatFormatting.GOLD);
+            if (token != null && view != null) board();
+            else if (token != null) {
+                label(message, 40, ChatFormatting.WHITE);
                 button(Component.literal("Abbrechen"), width / 2 - 60, 70, 120, 20, () -> { leave(); redraw(); });
-            } else board();
+            } else menu();
         }
 
         void menu() {
-            label("Server-Adresse", 24);
-            box(server, 36, v -> server = v.trim().replaceAll("/+$", ""));
-            String[][] games = {{"ttt", "Tic Tac Toe"}, {"vier", "Vier gewinnt"}, {"reversi", "Reversi"}};
-            for (int i = 0; i < games.length; i++) {
-                String id = games[i][0];
-                button(Component.literal(games[i][1] + ": Raum öffnen"), width / 2 - 100, 60 + i * 22, 200, 20, () -> {
+            int x = width / 2 - 160;
+            button(text(bot ? "Gegen Bot" : "Mit Freund", ChatFormatting.AQUA), x, 24, 156, 20, () -> { bot = !bot; redraw(); });
+            button(text("Bot: " + LEVELS[level], ChatFormatting.YELLOW), x + 164, 24, 156, 20, () -> { level = (level + 1) % 5; redraw(); });
+            int pages = games == null ? 1 : (games.size() + 11) / 12;
+            for (int i = 0; games != null && i < 12 && page * 12 + i < games.size(); i++) {
+                JsonObject game = games.get(page * 12 + i).getAsJsonObject();
+                button(Component.literal(game.get("name").getAsString()), x + i % 3 * 108, 48 + i / 3 * 21, 104, 20, () -> {
                     JsonObject o = player();
-                    o.addProperty("game", id);
+                    o.add("game", game.get("id"));
+                    if (bot) o.addProperty("bot", level);
+                    selected = -1;
                     post("create", o, GameArenaMod::enter);
                 });
             }
-            label("Raumcode von einem Freund", 130);
-            box(joinCode, 142, v -> joinCode = v.trim());
-            button(Component.literal("Beitreten"), width / 2 - 60, 164, 120, 20, () -> {
+            button(Component.literal("<"), x, 134, 30, 20, () -> { page = (page + pages - 1) % pages; redraw(); });
+            button(Component.literal(games == null ? "Spiele laden" : "Seite " + (page + 1) + "/" + pages), x + 34, 134, 110, 20, this::load);
+            button(Component.literal(">"), x + 148, 134, 30, 20, () -> { page = (page + 1) % pages; redraw(); });
+            box(joinCode, x, 160, 100, v -> joinCode = v.trim());
+            button(text("Code beitreten", ChatFormatting.GREEN), x + 104, 159, 110, 20, () -> {
                 JsonObject o = player();
                 o.addProperty("code", joinCode);
                 post("join", o, GameArenaMod::enter);
             });
-            label(message, 190);
+            box(server, x, 184, 320, v -> server = v.trim().replaceAll("/+$", ""));
+            label(message, 206, ChatFormatting.RED);
+            if (games == null && message.isEmpty()) load();
         }
 
         void board() {
-            String game = view.get("game").getAsString();
             JsonObject state = view.getAsJsonObject("state");
-            JsonArray cells = state.getAsJsonArray("b"), names = view.getAsJsonArray("names");
-            boolean over = !state.get("r").isJsonNull(), waiting = names.size() < 2;
-            int turn = state.get("p").getAsInt();
-            String status;
-            if (waiting) status = "Warte auf Gegner. Raumcode: " + code;
-            else if (!over) status = turn == seat ? "Du bist am Zug" : names.get(turn - 1).getAsString() + " ist am Zug";
-            else {
-                int winner = state.get("r").getAsInt();
-                status = winner == 0 ? "Unentschieden!" : names.get(winner - 1).getAsString() + " gewinnt!";
-            }
-            label(message.isEmpty() ? status : message, 20);
-            int cols = game.equals("ttt") ? 3 : game.equals("vier") ? 7 : 8;
-            int rows = cells.size() / cols;
-            int size = Math.max(12, Math.min(24, (height - 84) / rows));
+            JsonArray cells = state.getAsJsonArray("b"), names = view.getAsJsonArray("names"),
+                sym = view.getAsJsonArray("sym"), legal = view.getAsJsonArray("moves");
+            boolean over = !state.get("r").isJsonNull(), mine = names.size() > 1 && !over && state.get("p").getAsInt() == seat;
+            String status = view.get("title").getAsString() + ": ";
+            if (names.size() < 2) status += "Raumcode " + code;
+            else if (!over) status += mine ? "Du bist am Zug" : "Gegner ist am Zug";
+            else status += state.get("r").getAsInt() == 0 ? "Unentschieden!" : state.get("r").getAsInt() == seat ? "Du gewinnst!" : "Verloren!";
+            label(message.isEmpty() ? status : message, 24, ChatFormatting.WHITE);
+            int cols = view.get("w").getAsInt(), rows = view.get("h").getAsInt();
+            int size = Math.max(14, Math.min(24, (height - 66) / rows));
             for (int i = 0; i < cells.size(); i++) {
-                int v = cells.get(i).getAsInt(), index = i;
-                Component text = Component.literal("");
-                if (v != 0 && game.equals("ttt")) text = Component.literal(v == 1 ? "X" : "O");
-                if (v != 0 && game.equals("vier")) text = Component.literal("●").withStyle(v == 1 ? ChatFormatting.RED : ChatFormatting.YELLOW);
-                if (v != 0 && game.equals("reversi")) text = Component.literal(v == 1 ? "○" : "●");
-                button(text, width / 2 - cols * size / 2 + (i % cols) * size, 36 + (i / cols) * size, size, size, () -> {
-                    if (waiting || over || turn != seat) return;
-                    int move = index;
-                    if (game.equals("vier")) {
-                        move = -1;
-                        for (int r = 5; r >= 0 && move < 0; r--)
-                            if (cells.get(r * 7 + index % 7).getAsInt() == 0) move = r * 7 + index % 7;
-                    }
-                    JsonObject o = auth();
-                    o.addProperty("move", move);
-                    post("move", o, j -> {});
+                int v = cells.get(i).getAsInt(), index = i, direct = -1;
+                boolean hint = false;
+                for (JsonElement e : legal) {
+                    int m = e.getAsInt(), from = m / 1000 - 1;
+                    if (m < 1000 ? m == i : from == selected && m % 1000 == i) direct = m;
+                    if (m >= 1000 && from == i) hint = true;
+                }
+                ChatFormatting color = v == 1 || v == 3 ? ChatFormatting.RED : v == 2 || v == 4 ? ChatFormatting.AQUA : v == 6 ? ChatFormatting.DARK_RED : ChatFormatting.GOLD;
+                Component t = v != 0 ? text(sym.get(v).getAsString(), color) : text(mine && direct >= 0 ? "·" : "", ChatFormatting.GREEN);
+                if (i == selected) t = text("[" + sym.get(v).getAsString() + "]", ChatFormatting.GREEN);
+                int move = direct;
+                boolean movable = hint;
+                button(t, width / 2 - cols * size / 2 + i % cols * size, 36 + i / cols * size, size, size, () -> {
+                    if (!mine) return;
+                    if (move >= 0) {
+                        selected = -1;
+                        JsonObject o = auth();
+                        o.addProperty("move", move);
+                        post("move", o, j -> {});
+                    } else { selected = movable ? index : -1; redraw(); }
                 });
             }
             int y = height - 26, x = width / 2 - 155;
-            if (waiting) button(Component.literal("Code in den Chat"), x, y, 150, 20, () -> {
-                if (minecraft.player != null)
-                    minecraft.player.connection.sendChat("Spiel mit mir in GameArena! Taste J, Raumcode " + code);
+            if (names.size() < 2) button(Component.literal("Code in den Chat"), x, y, 150, 20, () -> {
+                if (minecraft.player != null) minecraft.player.connection.sendChat("GameArena: Taste J, Raumcode " + code);
             });
-            if (over) button(Component.literal("Revanche"), x, y, 150, 20, () -> post("rematch", auth(), j -> {}));
-            button(Component.literal("Raum verlassen"), x + 160, y, 150, 20, () -> { leave(); redraw(); });
+            if (over) button(text("Revanche", ChatFormatting.GREEN), x, y, 150, 20, () -> post("rematch", auth(), j -> {}));
+            button(Component.literal("Zum Menü"), x + 160, y, 150, 20, () -> { leave(); selected = -1; redraw(); });
         }
     }
 }
